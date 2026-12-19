@@ -63,6 +63,7 @@ class Uni3R(nn.Module):
         weights = weights.get('state_dict', weights)
         weights = checkpoint_filter_fn(weights, self.vggt)
         self.vggt.load_state_dict(weights, strict=False)
+        del weights  # free the ~5GB VGGT state dict once both models are initialized
         self.config.freeze_dust3r = False
 
         self.dpt_head = DPTHead(dim_in=2 * 1024, feature_only=True, input_identity=True, patch_size=16)
@@ -173,7 +174,8 @@ class Uni3R(nn.Module):
                         device: str = 'cuda',
                         num_views_value: int = 2):
 
-        ckpt = torch.load(checkpoint_path, map_location='cpu')  # load checkpoint to cpu for saving memory
+        # mmap: read tensors from disk on demand instead of copying the whole checkpoint into RAM
+        ckpt = torch.load(checkpoint_path, map_location='cpu', mmap=True)
         args = ckpt['args'].model.replace("ManyAR_PatchEmbed", "PatchEmbedDust3R")
         if 'VG3R' in args:
             args = args.replace('VG3R', 'Uni3R')
