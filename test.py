@@ -87,7 +87,8 @@ def main(args):
     else:
         raise ValueError("num_views not found in test_dataset")
     
-    model = Uni3R.from_pretrained(args.pretrained, device, num_views_value=num_views_value)
+    model = Uni3R.from_pretrained(args.pretrained, device, num_views_value=num_views_value,
+                                  skip_distiller=True)  # distiller outputs are unused by TestLoss
     model.eval()
     
     # Test on datasets

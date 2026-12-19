@@ -113,11 +113,14 @@ class Uni3R(nn.Module):
         images_intr = torch.stack(views_intr, 1)
 
         B, V, _, H, W = images.shape
-        images_up = images.view(-1, 3, H, W)
-        images_up = F.interpolate(images_up, size=(518, 518), mode='bilinear', align_corners=False)
-        images_up = images_up.view(B, V, 3, 518, 518)
-        with torch.no_grad():
-            distiller_outputs = self.distiller((images_up + 1) / 2)
+        # the distiller only feeds training losses; it is None when skipped for evaluation
+        distiller_outputs = None
+        if self.distiller is not None:
+            images_up = images.view(-1, 3, H, W)
+            images_up = F.interpolate(images_up, size=(518, 518), mode='bilinear', align_corners=False)
+            images_up = images_up.view(B, V, 3, 518, 518)
+            with torch.no_grad():
+                distiller_outputs = self.distiller((images_up + 1) / 2)
 
         dtype = torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16
         if self.config.freeze_dust3r:
@@ -142,6 +145,8 @@ class Uni3R(nn.Module):
             final_output[i]['depth'] = outputs['depth'][:, i]
             final_output[i]['extr'] = extr[:, i]
             final_output[i]['intr'] = intr[:, i]
+            if distiller_outputs is None:
+                continue
             # for depth map supervision
             final_output[i]['distiller_depth'] = distiller_outputs['depth'][:, i]
             final_output[i]['distiller_depth_conf'] = distiller_outputs['depth_conf'][:, i]
@@ -172,7 +177,8 @@ class Uni3R(nn.Module):
                         use_pretrained_lseg: bool = True,
                         use_pretrained_dust3r: bool = True,
                         device: str = 'cuda',
-                        num_views_value: int = 2):
+                        num_views_value: int = 2,
+                        skip_distiller: bool = False):
 
         # mmap: read tensors from disk on demand instead of copying the whole checkpoint into RAM
         ckpt = torch.load(checkpoint_path, map_location='cpu', mmap=True)
@@ -210,6 +216,11 @@ class Uni3R(nn.Module):
             state_dict = {
                 k: v for k, v in state_dict.items() if not k.startswith('dust3r')
             }
+        # the frozen VGGT distiller (~5GB fp32) is only used by training losses;
+        # dropping it lets evaluation fit on 12GB GPUs
+        if skip_distiller:
+            state_dict = {k: v for k, v in state_dict.items() if not k.startswith('distiller.')}
+            model.distiller = None
         model.load_state_dict(state_dict, strict=False)
         del ckpt
         return model.to(device)
